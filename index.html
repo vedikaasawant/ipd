@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ThermaSure Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --primary: #0d6efd;
+      --ok: #28a745;
+      --warn: #ffc107;
+      --danger: #dc3545;
+    }
+
+    body {
+      font-family: "Poppins", sans-serif;
+      margin: 0;
+      background: linear-gradient(135deg, #e3f2fd, #bbdefb);
+      color: #212529;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-height: 100vh;
+      padding: 2rem;
+    }
+
+    .container {
+      background: white;
+      border-radius: 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+      padding: 2rem;
+      max-width: 800px;
+      width: 100%;
+      animation: fadeIn 0.6s ease;
+    }
+
+    h1 {
+      text-align: center;
+      color: var(--primary);
+      margin-bottom: 1rem;
+    }
+
+    form {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    input[type="file"] {
+      padding: 0.6rem;
+      border: 2px dashed #0d6efd;
+      border-radius: 10px;
+      width: 90%;
+      cursor: pointer;
+      transition: 0.3s;
+    }
+
+    input[type="file"]:hover {
+      background: #f1f9ff;
+    }
+
+    button {
+      background: var(--primary);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      padding: 0.8rem 1.5rem;
+      cursor: pointer;
+      font-size: 1rem;
+      transition: background 0.3s;
+    }
+
+    button:hover {
+      background: #0b5ed7;
+    }
+
+    .result-card {
+      margin-top: 2rem;
+      background: #f8f9fa;
+      padding: 1.5rem;
+      border-radius: 15px;
+      box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.05);
+    }
+
+    .status {
+      font-size: 1.3rem;
+      font-weight: bold;
+      margin-top: 0.5rem;
+      text-transform: uppercase;
+    }
+
+    .status.ok { color: var(--ok); }
+    .status.warning { color: var(--warn); }
+    .status.discard { color: var(--danger); }
+
+    .progress {
+      height: 15px;
+      background: #e9ecef;
+      border-radius: 10px;
+      overflow: hidden;
+      margin-top: 1rem;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: var(--ok);
+      transition: width 1s ease;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(15px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    canvas {
+      margin-top: 2rem;
+      width: 100%;
+      height: 320px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>ThermaSure Dashboard</h1>
+    <form id="uploadForm">
+      <input type="file" id="fileInput" accept=".csv" required />
+      <button type="submit">Analyze Temperature Data</button>
+    </form>
+
+    <div id="result" class="result-card" style="display:none;">
+      <div id="resultText"></div>
+      <div class="progress"><div class="progress-bar"></div></div>
+      <canvas id="chart"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('uploadForm');
+    const resultDiv = document.getElementById('result');
+    const resultText = document.getElementById('resultText');
+    const progressBar = document.querySelector('.progress-bar');
+    const chartCanvas = document.getElementById('chart');
+    let chart;
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = document.getElementById('fileInput').files[0];
+      if (!file) return alert("Please select a CSV file!");
+
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('temp_limit', 8);
+      formData.append('max_minutes', 60);
+
+      resultDiv.style.display = "block";
+      resultText.innerHTML = "<p>⏳ Analyzing data...</p>";
+
+      const res = await fetch('http://127.0.0.1:8000/analyze/', { method: 'POST', body: formData });
+      const data = await res.json();
+
+      // Set color based on status
+      const statusClass = {
+        OK: "ok",
+        WARNING: "warning",
+        DISCARD: "discard"
+      }[data.status] || "ok";
+
+      const color = {
+        ok: "#28a745",
+        warning: "#ffc107",
+        discard: "#dc3545"
+      }[statusClass];
+
+      // Result text
+      resultText.innerHTML = `
+        <p><b>Max Temp:</b> ${data.max_temp} °C</p>
+        <p><b>Minutes Above Limit:</b> ${data.minutes_above}</p>
+        <p><b>MKT:</b> ${data.mkt.toFixed(2)} °C</p>
+        <p class="status ${statusClass}">Status: ${data.status}</p>
+      `;
+
+      // Progress bar
+      const percent = Math.min((data.minutes_above / 60) * 100, 100);
+      progressBar.style.width = percent + "%";
+      progressBar.style.background = color;
+
+      // Chart plotting
+      const text = await file.text();
+      const rows = text.trim().split("\n").slice(1);
+      const labels = [];
+      const temps = [];
+      rows.forEach(r => {
+        const [ts, t] = r.split(",");
+        labels.push(ts);
+        temps.push(parseFloat(t));
+      });
+
+      if (chart) chart.destroy();
+      chart = new Chart(chartCanvas, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: "Temperature (°C)",
+              data: temps,
+              borderColor: "#0d6efd",
+              fill: false,
+              tension: 0.2
+            },
+            {
+              label: "Limit (8°C)",
+              data: Array(labels.length).fill(8),
+              borderColor: "#dc3545",
+              borderDash: [5,5],
+              fill: false,
+              pointRadius: 0
+            }
+          ]
+        },
+        options: {
+          plugins: { legend: { position: "top" } },
+          scales: {
+            y: { title: { display: true, text: "Temperature °C" } },
+            x: { display: false }
+          }
+        }
+      });
+    });
+  </script>
+</body>
+</html>
